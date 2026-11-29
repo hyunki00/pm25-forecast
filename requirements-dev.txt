@@ -6,5 +6,6 @@ matplotlib>=3.8
 seaborn>=0.13
 lightgbm>=4.3
 optuna>=3.6
+python-calamine>=0.2   # 에어코리아 xlsx 빠르게 읽기 (jobs/prepare_air.py)
 pytest>=8
 jupyter
