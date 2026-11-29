@@ -15,7 +15,7 @@ from forecaster.db import Forecast, Observation, OfficialForecast, Session, crea
 from forecaster.grades import to_grade
 from forecaster.model import ARTIFACTS
 
-app = FastAPI(title="내일 숨 쉬기 좋은 날 API")
+app = FastAPI(title="에어캐스트 서울 API")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("CORS_ORIGINS", "http://localhost:5173").split(","),
                    allow_methods=["GET"], allow_headers=["*"])
 create_tables()

@@ -12,7 +12,7 @@ export default function Layout() {
     <div className="min-h-screen">
       <header className="border-b border-line bg-surface">
         <nav className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-4">
-          <NavLink to="/" className="text-lg font-black">내일 숨 쉬기 좋은 날</NavLink>
+          <NavLink to="/" className="text-lg font-black">에어캐스트 서울</NavLink>
           <div className="flex gap-4 text-sm">
             {MENU.map((m) => (
               <NavLink key={m.to} to={m.to} end
