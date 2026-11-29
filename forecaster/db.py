@@ -7,7 +7,8 @@ from sqlalchemy import Date, DateTime, Float, String, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 load_dotenv()
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./data/pm25.db")
+# .env에 "DATABASE_URL=" 처럼 빈 값이 있어도 SQLite를 쓰도록 or 로 처리
+DATABASE_URL = os.getenv("DATABASE_URL") or "sqlite:///./data/pm25.db"
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
 
