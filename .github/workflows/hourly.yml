@@ -1,0 +1,27 @@
+name: hourly-forecast
+
+on:
+  schedule:
+    - cron: "20 * * * *"   # 매시 20분 (UTC 기준이지만 '매시간'이라 상관없음). 몇 분 늦게 시작될 수 있음
+  workflow_dispatch:        # Actions 탭에서 손으로 실행
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 패키지 설치 (PyTorch는 CPU 버전)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-job.txt
+      - name: 수집 → 예측 → 채점
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AIRKOREA_SERVICE_KEY: ${{ secrets.AIRKOREA_SERVICE_KEY }}
+          KMA_SERVICE_KEY: ${{ secrets.KMA_SERVICE_KEY }}
+        run: python -m jobs.hourly

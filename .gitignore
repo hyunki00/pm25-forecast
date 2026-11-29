@@ -1,0 +1,20 @@
+# 비밀 값
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# 데이터 (원본 CSV는 용량이 커서 올리지 않음)
+data/raw/*
+!data/raw/.gitkeep
+data/*.db
+
+# 프론트
+frontend/node_modules/
+frontend/dist/

@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+/* 색은 여기 한 곳에서만 정한다. 등급 색은 에어코리아 관례(파랑 · 초록 · 주황 · 빨강) */
+@theme {
+  --font-sans: "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+  --color-page: #F6F7F9;
+  --color-surface: #FFFFFF;
+  --color-ink: #1F2328;
+  --color-muted: #6B7280;
+  --color-line: #E5E7EB;
+  --color-accent: #2563EB;
+  --color-good: #3B82F6;
+  --color-normal: #22A06B;
+  --color-bad: #F59E0B;
+  --color-verybad: #DC2626;
+}
+
+body {
+  @apply bg-page text-ink;
+}

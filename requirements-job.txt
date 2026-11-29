@@ -1,0 +1,9 @@
+# 배치(GitHub Actions)와 백엔드 공통. torch는 따로 CPU 버전으로 설치 (README 참고)
+pandas>=2.2
+numpy>=1.26
+scikit-learn>=1.5
+joblib>=1.4
+httpx>=0.27
+python-dotenv>=1.0
+SQLAlchemy>=2.0
+psycopg[binary]>=3.2

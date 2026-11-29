@@ -1,0 +1,113 @@
+"""매시간 배치 (GitHub Actions에서 실행): 수집 → 예측 → 지난 예측 채점 → 공식 예보 저장.
+
+로컬 실행:  python -m jobs.hourly
+서비스키 없이 흐름만 확인:  python -m jobs.hourly --dry-run
+"""
+import argparse
+import random
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+from sqlalchemy import select
+
+from forecaster import collect
+from forecaster.config import DISTRICT_ID, DISTRICTS, HORIZON, INPUT_HOURS
+from forecaster.db import Forecast, Observation, OfficialForecast, Session, create_tables
+from forecaster.features import build_features, latest_window
+from forecaster.grades import to_grade
+from forecaster.model import load_artifacts, predict
+
+KST = timezone(timedelta(hours=9))
+
+
+def now_kst():
+    return datetime.now(KST).replace(tzinfo=None)
+
+
+def step_collect(s, dry_run):
+    """1. 측정값 + 날씨를 observations에 저장 (같은 구 · 시각이면 덮어쓰기)."""
+    now = now_kst()
+    if dry_run:  # 서비스키 없이 흐름 확인용 가짜 값
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        air = [{"district": d, "observed_at": hour, "pm25": random.uniform(5, 40),
+                "pm10": random.uniform(10, 60), "status": "정상"} for d in DISTRICTS]
+        weather = {"temp": 3.0, "humidity": 55.0, "wind_speed": 2.1, "wind_dir": 270.0, "rain": 0.0}
+    else:
+        air = collect.fetch_seoul_air()
+        weather = collect.fetch_seoul_weather(now)
+    for row in air:
+        s.merge(Observation(**row, **weather))
+    s.commit()
+    return max(r["observed_at"] for r in air)  # 가장 최근 측정 시각 (실행 지연과 무관하게 기준으로 씀)
+
+
+def step_predict(s, latest):
+    """2. 구마다 최근 72시간 → LSTM → 24시간 예측을 forecasts에 저장."""
+    art = load_artifacts()
+    if art is None:
+        print("[예측] 아직 학습된 모델(artifacts/best_model.pth)이 없어 건너뜀")
+        return 0
+    model, scaler, config = art
+    since = latest - timedelta(hours=INPUT_HOURS + 6)
+    obs = pd.read_sql(select(Observation).where(Observation.observed_at > since), s.bind)
+    if obs.empty:
+        return 0
+    feats = build_features(obs)
+    n = 0
+    for d in DISTRICTS:
+        x = latest_window(feats, d, scaler)
+        if x is None:
+            print(f"[예측] {d}: 최근 72시간에 빈칸이 있어 이전 예측 유지")
+            continue
+        for h, v in enumerate(predict(model, x, DISTRICT_ID[d]), start=1):
+            s.merge(Forecast(district=d, issued_at=latest, target_at=latest + timedelta(hours=h),
+                             pm25_pred=float(v), grade_pred=to_grade(v), model_version=config["version"]))
+        n += 1
+    s.commit()
+    return n
+
+
+def step_score(s, latest):
+    """3. 실제값이 들어온 지난 예측에 오차 채우기 (어제 예보 채점 · G11의 재료)."""
+    rows = s.scalars(select(Forecast).where(Forecast.pm25_actual.is_(None),
+                                            Forecast.target_at <= latest,
+                                            Forecast.target_at > latest - timedelta(hours=HORIZON + 24))).all()
+    n = 0
+    for f in rows:
+        o = s.get(Observation, (f.district, f.target_at))
+        if o is not None and o.pm25 is not None:
+            f.pm25_actual = o.pm25
+            f.abs_error = abs(f.pm25_pred - o.pm25)
+            n += 1
+    s.commit()
+    return n
+
+
+def step_official(s, dry_run):
+    """4. 하루 한 번(오후 6시대) 공식 예보 저장 → 운영 기간 비교(G9)."""
+    now = now_kst()
+    if dry_run or now.hour != 18:
+        return
+    for it in collect.fetch_official_forecast(now):
+        for part in it.get("informGrade", "").split(","):
+            if part.strip().startswith("서울"):
+                s.merge(OfficialForecast(target_date=datetime.strptime(it["informData"], "%Y-%m-%d").date(),
+                                         grade=part.split(":")[1].strip(), announced_at=now))
+    s.commit()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true", help="서비스키 없이 가짜 값으로 흐름만 확인")
+    args = ap.parse_args()
+    create_tables()
+    with Session() as s:
+        latest = step_collect(s, args.dry_run)
+        print(f"[수집] 최근 측정 시각 {latest:%Y-%m-%d %H:%M}")
+        print(f"[예측] {step_predict(s, latest)}개 구 예측 저장")
+        print(f"[채점] {step_score(s, latest)}개 예측에 실제값 채움")
+        step_official(s, args.dry_run)
+
+
+if __name__ == "__main__":
+    main()
