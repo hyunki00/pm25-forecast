@@ -92,8 +92,15 @@ npm run dev
 ## 서비스키 받기 전에 확인할 것
 
 - `forecaster/collect.py`의 API 주소와 응답 필드 이름(`pm25Value`, `dataTime`, `T1H` 등)이 활용 신청한 API 문서와 같은지
-- 에어코리아 확정자료 · 기상청 ASOS CSV의 열 이름 → 노트북 01의 `COLS`, `WCOLS`
+- 에어코리아 확정자료 → `python -m jobs.prepare_air`로 서울만 뽑아 `data/raw/air_seoul.csv.gz` (✅ 11/29)
+- 기상청 ASOS CSV의 열 이름 → 노트북 01의 `WCOLS` (✅ 11/29)
 - 학습 날씨(ASOS 시간자료)와 서비스 날씨(초단기실황)가 비슷한 값인지 며칠 비교
+
+## 개발 일지
+
+| 날짜 | 단계 | 내용 |
+|---|---|---|
+| 11/29 | 0. 준비 ✅ | [저장소 뼈대, 매시간 자동 수집 시작, 학습 데이터 정리 (1,861,800행)](docs/devlog/2026-11-29.md) |
 
 ## 데이터 출처
 
