@@ -8,7 +8,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from forecaster import collect
 from forecaster.config import DISTRICT_ID, DISTRICTS, HORIZON, INPUT_HOURS
@@ -33,10 +33,20 @@ def step_collect(s, dry_run):
                 "pm10": random.uniform(10, 60), "status": "정상"} for d in DISTRICTS]
         weather = {"temp": 3.0, "humidity": 55.0, "wind_speed": 2.1, "wind_dir": 270.0, "rain": 0.0}
     else:
+        prev = s.scalar(select(func.max(Observation.observed_at)))  # 지난번까지 저장된 마지막 시각
         air = collect.fetch_seoul_air()
-        weather = collect.fetch_seoul_weather(now)
+        latest = max(r["observed_at"] for r in air)
+        if prev is None or latest - prev > timedelta(hours=1):
+            # GitHub가 실행을 건너뛰어 빈 시간이 생김 → 25개 구의 최근 24시간을 다시 받아 채움
+            print(f"[수집] 빈 시간 발견 (마지막 저장 {prev}) → 최근 24시간 다시 받기")
+            air = [row for d in DISTRICTS for row in collect.fetch_station_day(d)]
+        weather = {}
+        for h in sorted({r["observed_at"] for r in air}):
+            # 그 시각 날씨. 아직 안 올라왔으면 한 시간 전 값으로 대신함
+            weather[h] = collect.fetch_weather_at(h) or collect.fetch_weather_at(h - timedelta(hours=1))
     for row in air:
-        s.merge(Observation(**row, **weather))
+        w = weather if dry_run else (weather.get(row["observed_at"]) or {})
+        s.merge(Observation(**row, **w))
     s.commit()
     return max(r["observed_at"] for r in air)  # 가장 최근 측정 시각 (실행 지연과 무관하게 기준으로 씀)
 
@@ -86,7 +96,7 @@ def step_score(s, latest):
 def step_official(s, dry_run):
     """4. 하루 한 번(오후 6시대) 공식 예보 저장 → 운영 기간 비교(G9)."""
     now = now_kst()
-    if dry_run or now.hour != 18:
+    if dry_run or now.hour < 17:  # 공식 예보는 오후 5시 발표 → 그 뒤 첫 실행 때 저장
         return
     for it in collect.fetch_official_forecast(now):
         for part in it.get("informGrade", "").split(","):

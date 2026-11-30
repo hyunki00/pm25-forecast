@@ -19,16 +19,22 @@ KMA_NCST = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSr
 
 
 def _get(url, params, tries=3):
-    """재시도 3번 (기획서 리스크 대응)."""
+    """재시도 3번 (기획서 리스크 대응). API가 거절하면 그 이유를 에러로 보여 준다."""
     last = None
     for _ in range(tries):
         try:
             r = httpx.get(url, params=params, timeout=20)
             r.raise_for_status()
-            return r.json()
+            data = r.json()
+            break  # 받기 성공 → 재시도 그만
         except Exception as e:  # 네트워크 · 형식 오류
             last = e
-    raise RuntimeError(f"API 호출 실패: {url} ({last})")
+    else:
+        raise RuntimeError(f"API 호출 실패: {url} ({last})")
+    head = data.get("response", {}).get("header", {})
+    if head.get("resultCode", "00") != "00":
+        raise RuntimeError(f"API 거절 {head.get('resultCode')}: {head.get('resultMsg')} ({url.rsplit('/', 1)[-1]})")
+    return data
 
 
 def _num(v):
@@ -36,6 +42,14 @@ def _num(v):
         return float(v)
     except (TypeError, ValueError):
         return None  # "-" 같은 점검 · 결측 표시
+
+
+def _parse_time(s):
+    """에어코리아 시각 '2026-11-30 24:00' → 12월 1일 0시 (24시는 다음 날 0시)."""
+    if s.endswith("24:00"):
+        return datetime.strptime(s[:10], "%Y-%m-%d") + timedelta(days=1)
+    return datetime.strptime(s, "%Y-%m-%d %H:%M")
+
 
 
 def fetch_seoul_air():
@@ -50,8 +64,7 @@ def fetch_seoul_air():
             continue
         rows.append({
             "district": it["stationName"],
-            "observed_at": datetime.strptime(it["dataTime"].replace("24:00", "00:00"), "%Y-%m-%d %H:%M")
-            + (timedelta(days=1) if it["dataTime"].endswith("24:00") else timedelta()),
+            "observed_at": _parse_time(it["dataTime"]),
             "pm25": _num(it.get("pm25Value")),
             "pm10": _num(it.get("pm10Value")),
             "status": "정상" if it.get("pm25Flag") in (None, "") else it.get("pm25Flag"),
@@ -68,6 +81,36 @@ def fetch_seoul_weather(now: datetime):
         "nx": KMA_GRID[0], "ny": KMA_GRID[1],
     })
     v = {it["category"]: _num(it["obsrValue"]) for it in data["response"]["body"]["items"]["item"]}
+    return {"temp": v.get("T1H"), "humidity": v.get("REH"), "wind_speed": v.get("WSD"),
+            "wind_dir": v.get("VEC"), "rain": v.get("RN1")}
+
+def fetch_station_day(station):
+    """측정소 하나의 최근 24시간 값 (빈 시간 채우기용). 측정소별 실시간 측정정보 API."""
+    data = _get(f"{AIRKOREA}/getMsrstnAcctoRltmMesureDnsty", {
+        "serviceKey": AIRKOREA_KEY, "returnType": "json", "stationName": station,
+        "dataTerm": "DAILY", "numOfRows": 30, "pageNo": 1, "ver": "1.0",
+    })
+    return [{
+        "district": station,
+        "observed_at": _parse_time(it["dataTime"]),
+        "pm25": _num(it.get("pm25Value")),
+        "pm10": _num(it.get("pm10Value")),
+        "status": "정상" if it.get("pm25Flag") in (None, "") else it.get("pm25Flag"),
+    } for it in data["response"]["body"]["items"]]
+
+
+def fetch_weather_at(hour: datetime):
+    """특정 정시의 초단기실황. 아직 안 올라왔거나 너무 오래된 시각이면 None."""
+    try:
+        data = _get(KMA_NCST, {
+            "serviceKey": KMA_KEY, "dataType": "JSON", "numOfRows": 20, "pageNo": 1,
+            "base_date": hour.strftime("%Y%m%d"), "base_time": hour.strftime("%H00"),
+            "nx": KMA_GRID[0], "ny": KMA_GRID[1],
+        })
+        items = data["response"]["body"]["items"]["item"]
+    except Exception:
+        return None
+    v = {it["category"]: _num(it["obsrValue"]) for it in items}
     return {"temp": v.get("T1H"), "humidity": v.get("REH"), "wind_speed": v.get("WSD"),
             "wind_dir": v.get("VEC"), "rain": v.get("RN1")}
 
