@@ -18,3 +18,7 @@ data/*.db
 # 프론트
 frontend/node_modules/
 frontend/dist/
+
+# 노트북이 만드는 큰 파일 (드라이브 · 내 컴퓨터에만 둠)
+data/*.parquet
+data/*.pth

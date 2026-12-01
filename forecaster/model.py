@@ -9,7 +9,8 @@ from .config import DISTRICTS, FEATURES, HORIZON, INPUT_HOURS
 ARTIFACTS = Path(__file__).resolve().parent.parent / "artifacts"
 
 
-def build_model(n_features=len(FEATURES), hidden=64, layers=2, dropout=0.2, n_districts=len(DISTRICTS), emb=4):
+def build_model(n_features=len(FEATURES), hidden=64, layers=2, dropout=0.2, n_districts=len(DISTRICTS), emb=4,
+                pm25_mean=0.0, pm25_std=1.0):
     """기획서 M2: LSTM 2층 → 마지막 시점 → Linear 64→32→24. 구 ID는 작은 임베딩으로 더한다."""
     import torch
     from torch import nn
@@ -21,11 +22,14 @@ def build_model(n_features=len(FEATURES), hidden=64, layers=2, dropout=0.2, n_di
             self.lstm = nn.LSTM(n_features + emb, hidden, num_layers=layers,
                                 batch_first=True, dropout=dropout)
             self.head = nn.Sequential(nn.Linear(hidden, 32), nn.ReLU(), nn.Linear(32, HORIZON))
+            self.register_buffer("pm25_mean", torch.tensor(float(pm25_mean)))
+            self.register_buffer("pm25_std", torch.tensor(float(pm25_std)))
 
         def forward(self, x, district_id):
             e = self.district_emb(district_id).unsqueeze(1).expand(-1, x.size(1), -1)
             out, _ = self.lstm(torch.cat([x, e], dim=2))
-            return self.head(out[:, -1, :])  # (배치, 24), 활성화 없음 = 회귀
+            last = x[:, -1, 0] * self.pm25_std + self.pm25_mean   # 지금 PM2.5 (원래 단위). FEATURES[0] = pm25
+            return self.head(out[:, -1, :]) + last.unsqueeze(1)    # 지금 값 + 앞으로의 변화량
 
     return PM25LSTM()
 
