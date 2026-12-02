@@ -63,15 +63,17 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def make_windows(df: pd.DataFrame, scaler=None):
+def make_windows(df: pd.DataFrame, scaler=None, features=FEATURES):
     """구별 슬라이딩 윈도우. 빈칸(NaN)이 하나라도 있는 윈도우는 버린다 (가짜 값 만들지 않기).
+
+    features: 입력 특징 목록 (실험용으로 특징을 더할 때만 바꿈. 첫 번째는 반드시 pm25 — 잔차 예측이 0번을 씀)
 
     반환: X (N, 72, 특징 수), y (N, 24), district_ids (N,), target_times (N,)
     """
     X, Y, D, T = [], [], [], []
     for name, g in df.groupby("district"):
         g = g.sort_values("observed_at")
-        feats = g[FEATURES].to_numpy(dtype=np.float32)
+        feats = g[features].to_numpy(dtype=np.float32)
         if scaler is not None:
             feats = scaler.transform(feats).astype(np.float32)
         target = g[TARGET].to_numpy(dtype=np.float32)
@@ -82,15 +84,15 @@ def make_windows(df: pd.DataFrame, scaler=None):
             if ok[s:e + HORIZON].all():
                 X.append(feats[s:e]); Y.append(target[e:e + HORIZON])
                 D.append(DISTRICT_ID[name]); T.append(times[e])
-    return (np.stack(X) if X else np.empty((0, INPUT_HOURS, len(FEATURES)), np.float32),
+    return (np.stack(X) if X else np.empty((0, INPUT_HOURS, len(features)), np.float32),
             np.stack(Y) if Y else np.empty((0, HORIZON), np.float32),
             np.array(D, dtype=np.int64), np.array(T))
 
 
-def latest_window(df: pd.DataFrame, district: str, scaler):
+def latest_window(df: pd.DataFrame, district: str, scaler, features=FEATURES):
     """서비스용: 한 구의 최근 72시간 → 모델 입력 1개 (1, 72, 특징 수). 빈칸이 있으면 None."""
     g = df[df["district"] == district].sort_values("observed_at").tail(INPUT_HOURS)
-    if len(g) < INPUT_HOURS or g[FEATURES].isna().any().any():
+    if len(g) < INPUT_HOURS or g[features].isna().any().any():
         return None
-    x = scaler.transform(g[FEATURES].to_numpy(dtype=np.float32)).astype(np.float32)
+    x = scaler.transform(g[features].to_numpy(dtype=np.float32)).astype(np.float32)
     return x[None, ...]
