@@ -8,7 +8,7 @@ import random
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from forecaster import collect
 from forecaster.config import DISTRICT_ID, DISTRICTS, HORIZON, INPUT_HOURS, WEST_STATIONS
@@ -22,6 +22,30 @@ KST = timezone(timedelta(hours=9))
 
 def now_kst():
     return datetime.now(KST).replace(tzinfo=None)
+
+
+def upsert_observations(s, rows):
+    """여러 줄을 한 번에 저장 (같은 구 · 시각이면 덮어쓰기).
+
+    s.merge()는 줄마다 DB에 '있나?'를 물어봐서, GitHub(미국) ↔ Supabase 왕복이 수백 번 생겨 매우 느리다.
+    → 해당 범위를 한 번에 읽어 두고, 있는 줄은 값만 바꾸고 없는 줄만 새로 넣는다.
+    """
+    rows = [r for r in rows if r.get("observed_at") is not None]
+    if not rows:
+        return
+    names = {r["district"] for r in rows}
+    t0 = min(r["observed_at"] for r in rows)
+    have = {(o.district, o.observed_at): o for o in s.scalars(
+        select(Observation).where(Observation.district.in_(names), Observation.observed_at >= t0))}
+    for r in rows:
+        o = have.get((r["district"], r["observed_at"]))
+        if o is None:
+            o = Observation(**r)
+            s.add(o)
+            have[(r["district"], r["observed_at"])] = o
+        else:
+            for k, v in r.items():
+                setattr(o, k, v)
 
 
 def step_collect(s, dry_run):
@@ -45,9 +69,8 @@ def step_collect(s, dry_run):
         for h in sorted({r["observed_at"] for r in air}):
             # 그 시각 날씨. 아직 안 올라왔으면 한 시간 전 값으로 대신함
             weather[h] = collect.fetch_weather_at(h) or collect.fetch_weather_at(h - timedelta(hours=1))
-    for row in air:
-        w = weather if dry_run else (weather.get(row["observed_at"]) or {})
-        s.merge(Observation(**row, **w))
+    upsert_observations(s, [{**row, **(weather if dry_run else (weather.get(row["observed_at"]) or {}))}
+                            for row in air])
     latest = max(r["observed_at"] for r in air)  # 가장 최근 측정 시각 (실행 지연과 무관하게 기준으로 씀)
     step_collect_west(s, latest, dry_run)
     s.commit()
@@ -61,10 +84,9 @@ def step_collect_west(s, latest, dry_run):
     최근 72시간이 아직 덜 모였으면(처음 배포 때) 한 달치를 받아 한 번에 채운다.
     """
     if dry_run:
-        for st in WEST_STATIONS:
-            for k in range(INPUT_HOURS + 6):
-                s.merge(Observation(district=st, observed_at=latest - timedelta(hours=k),
-                                    pm25=random.uniform(5, 40), status="정상"))
+        upsert_observations(s, [{"district": st, "observed_at": latest - timedelta(hours=k),
+                                 "pm25": random.uniform(5, 40), "status": "정상"}
+                                for st in WEST_STATIONS for k in range(INPUT_HOURS + 6)])
         return
     have = s.scalar(select(func.count()).select_from(Observation).where(
         Observation.district.in_(WEST_STATIONS), Observation.observed_at > latest - timedelta(hours=INPUT_HOURS)))
@@ -75,8 +97,7 @@ def step_collect_west(s, latest, dry_run):
         except Exception as e:  # 서쪽 값이 하루 이틀 없어도 수집 전체는 멈추지 않게
             print(f"[수집] 서쪽 {st} 실패: {e}")
             continue
-        for row in rows:
-            s.merge(Observation(**row))
+        upsert_observations(s, rows)
         print(f"[수집] 서쪽 {st}: {len(rows)}시간 ({term})")
 
 
@@ -94,6 +115,7 @@ def step_predict(s, latest):
     seoul = obs[obs["district"].isin(DISTRICTS)]
     west = obs[obs["district"].isin(WEST_STATIONS)]
     feats = add_west(build_features(seoul), west)   # 서울 14개 특징 + 서쪽 평균 west_pm25
+    s.execute(delete(Forecast).where(Forecast.issued_at == latest))   # 같은 시각에 다시 돌면 새 예측으로 교체 (한 번에)
     n = 0
     for d in DISTRICTS:
         x = latest_window(feats, d, scaler)
@@ -101,7 +123,7 @@ def step_predict(s, latest):
             print(f"[예측] {d}: 최근 72시간에 빈칸이 있어 이전 예측 유지")
             continue
         for h, v in enumerate(predict(model, x, DISTRICT_ID[d]), start=1):
-            s.merge(Forecast(district=d, issued_at=latest, target_at=latest + timedelta(hours=h),
+            s.add(Forecast(district=d, issued_at=latest, target_at=latest + timedelta(hours=h),
                              pm25_pred=float(v), grade_pred=to_grade(v), model_version=config["version"]))
         n += 1
     s.commit()
@@ -113,9 +135,13 @@ def step_score(s, latest):
     rows = s.scalars(select(Forecast).where(Forecast.pm25_actual.is_(None),
                                             Forecast.target_at <= latest,
                                             Forecast.target_at > latest - timedelta(hours=HORIZON + 24))).all()
+    if not rows:
+        return 0
+    obs = {(o.district, o.observed_at): o for o in s.scalars(select(Observation).where(   # 한 번에 읽기
+        Observation.observed_at >= min(f.target_at for f in rows), Observation.observed_at <= latest))}
     n = 0
     for f in rows:
-        o = s.get(Observation, (f.district, f.target_at))
+        o = obs.get((f.district, f.target_at))
         if o is not None and o.pm25 is not None:
             f.pm25_actual = o.pm25
             f.abs_error = abs(f.pm25_pred - o.pm25)
