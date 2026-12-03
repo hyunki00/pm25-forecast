@@ -62,13 +62,23 @@ def step_collect(s, dry_run):
         air = collect.fetch_seoul_air()
         latest = max(r["observed_at"] for r in air)
         if prev is None or latest - prev > timedelta(hours=1):
-            # GitHub가 실행을 건너뛰어 빈 시간이 생김 → 25개 구의 최근 24시간을 다시 받아 채움
-            print(f"[수집] 빈 시간 발견 (마지막 저장 {prev}) → 최근 24시간 다시 받기")
-            air = [row for d in DISTRICTS for row in collect.fetch_station_day(d)]
-        weather = {}
-        for h in sorted({r["observed_at"] for r in air}):
-            # 그 시각 날씨. 아직 안 올라왔으면 한 시간 전 값으로 대신함
-            weather[h] = collect.fetch_weather_at(h) or collect.fetch_weather_at(h - timedelta(hours=1))
+            # GitHub가 실행을 건너뛰어 빈 시간이 생김 → 25개 구의 최근 값을 다시 받아 채움.
+            # 하루 넘게 비었으면(또는 처음이면) 한 달치를 받아 72시간 입력까지 한 번에 채움
+            term = "DAILY" if prev is not None and latest - prev <= timedelta(hours=23) else "MONTH"
+            print(f"[수집] 빈 시간 발견 (마지막 저장 {prev}) → 다시 받기 ({term})")
+            air = [row for d in DISTRICTS for row in collect.fetch_station_day(d, term)]
+            air = [r for r in air if r["observed_at"] > latest - timedelta(hours=INPUT_HOURS + 24)]   # 날씨는 최근 것만 조회 가능
+        weather, hours = {}, sorted({r["observed_at"] for r in air})
+        old_hours = [h for h in hours if h < latest - timedelta(hours=22)]   # 초단기실황은 최근 하루만 조회됨
+        if old_hours:
+            try:
+                weather.update(collect.fetch_asos_range(old_hours[0], old_hours[-1]))   # 하루 넘은 시간은 ASOS로
+            except Exception as e:
+                print(f"[수집] ASOS 날씨 실패: {e}")
+        for h in hours:
+            if h not in weather:
+                # 그 시각 날씨. 아직 안 올라왔으면 한 시간 전 값으로 대신함
+                weather[h] = collect.fetch_weather_at(h) or collect.fetch_weather_at(h - timedelta(hours=1))
     upsert_observations(s, [{**row, **(weather if dry_run else (weather.get(row["observed_at"]) or {}))}
                             for row in air])
     latest = max(r["observed_at"] for r in air)  # 가장 최근 측정 시각 (실행 지연과 무관하게 기준으로 씀)
@@ -118,16 +128,30 @@ def step_predict(s, latest):
     s.execute(delete(Forecast).where(Forecast.issued_at == latest))   # 같은 시각에 다시 돌면 새 예측으로 교체 (한 번에)
     n = 0
     for d in DISTRICTS:
-        x = latest_window(feats, d, scaler)
+        x, version = latest_window(feats, d, scaler), config["version"]
         if x is None:
-            print(f"[예측] {d}: 최근 72시간에 빈칸이 있어 이전 예측 유지")
-            continue
+            # 측정소 고장(예: 양천구 통신장애)으로 길게 비었으면, 그 시각 서울 다른 구들의 평균으로 채워 예측하고 '추정'으로 표시
+            x, version = latest_window(fill_from_seoul_mean(feats, d), d, scaler), f"{config['version']} 추정"
+            if x is None:
+                print(f"[예측] {d}: 최근 72시간 입력이 부족해 건너뜀")
+                continue
+            print(f"[예측] {d}: 측정값 빈칸을 서울 평균으로 채워 예측 (추정)")
         for h, v in enumerate(predict(model, x, DISTRICT_ID[d]), start=1):
             s.add(Forecast(district=d, issued_at=latest, target_at=latest + timedelta(hours=h),
-                             pm25_pred=float(v), grade_pred=to_grade(v), model_version=config["version"]))
+                           pm25_pred=float(v), grade_pred=to_grade(v), model_version=version))
         n += 1
     s.commit()
     return n
+
+
+def fill_from_seoul_mean(feats, district):
+    """한 구의 PM2.5 · PM10 빈칸을 같은 시각 다른 구들의 평균으로 채운 표 (날씨 · 서쪽 값은 원래 모든 구가 같음)."""
+    out = feats.copy()
+    mine = out["district"] == district
+    for c in ("pm25", "pm10"):
+        mean = out[~mine].groupby("observed_at")[c].mean()
+        out.loc[mine, c] = out.loc[mine, c].fillna(out.loc[mine, "observed_at"].map(mean))
+    return out
 
 
 def step_score(s, latest):

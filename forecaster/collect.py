@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 import httpx
 from dotenv import load_dotenv
 
-from .config import DISTRICTS, KMA_GRID
+from .config import DISTRICTS, KMA_ASOS_STATION, KMA_GRID
 
 load_dotenv()
 AIRKOREA_KEY = os.getenv("AIRKOREA_SERVICE_KEY", "")
@@ -16,6 +16,7 @@ KMA_KEY = os.getenv("KMA_SERVICE_KEY", "")
 
 AIRKOREA = "https://apis.data.go.kr/B552584/ArpltnInforInqireSvc"
 KMA_NCST = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst"
+KMA_ASOS = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
 
 
 def _get(url, params, tries=3):
@@ -117,6 +118,26 @@ def fetch_weather_at(hour: datetime):
     v = {it["category"]: _num(it["obsrValue"]) for it in items}
     return {"temp": v.get("T1H"), "humidity": v.get("REH"), "wind_speed": v.get("WSD"),
             "wind_dir": v.get("VEC"), "rain": v.get("RN1")}
+
+
+def fetch_asos_range(start: datetime, end: datetime):
+    """기상청 ASOS 서울(108) 시간자료 {정시: 날씨}. 어제까지만 조회되므로, 초단기실황으로 못 받는 하루 넘은 빈 시간을 채울 때 쓴다.
+    (학습에 쓴 과거 날씨와 같은 관측소라 값의 뜻이 같다)"""
+    end = min(end, datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=1))
+    if end < start:
+        return {}
+    data = _get(KMA_ASOS, {
+        "serviceKey": KMA_KEY, "pageNo": 1, "numOfRows": 999, "dataType": "JSON",
+        "dataCd": "ASOS", "dateCd": "HR", "stnIds": KMA_ASOS_STATION,
+        "startDt": start.strftime("%Y%m%d"), "startHh": start.strftime("%H"),
+        "endDt": end.strftime("%Y%m%d"), "endHh": end.strftime("%H"),
+    })
+    out = {}
+    for it in data["response"]["body"]["items"]["item"]:
+        out[datetime.strptime(it["tm"], "%Y-%m-%d %H:%M")] = {
+            "temp": _num(it.get("ta")), "humidity": _num(it.get("hm")), "wind_speed": _num(it.get("ws")),
+            "wind_dir": _num(it.get("wd")), "rain": _num(it.get("rn")) or 0.0}   # 강수 빈칸 = 비 안 옴
+    return out
 
 
 def fetch_official_forecast(day: datetime):
