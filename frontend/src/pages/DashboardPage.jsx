@@ -13,9 +13,11 @@ export default function DashboardPage() {
   if (!m) return <p className="text-muted">불러오는 중…</p>;
   if (!m.ready) return <p className="text-muted">아직 학습 결과(metrics.json)가 없어요.</p>;
 
-  // G5: 예측 시간별 MAE (B1 · B2 · LSTM)
-  const rows = m.horizon_mae.lstm.map((v, i) => ({
-    h: i + 1, lstm: v, b1: m.horizon_mae.b1[i], b2: m.horizon_mae.b2[i],
+  // G5: 예측 시간별 MAE (B1 · B3 · MLP · LSTM · 최종 앙상블). 키 이름은 노트북 02의 metrics.json과 같음
+  const hm = m.horizon_mae;
+  const rows = hm["앙상블 (MLP + B3)"].map((v, i) => ({
+    h: i + 1, ens: v, b1: hm["B1 지금 값 유지"][i], b3: hm["B3 그래디언트 부스팅"][i],
+    mlp: hm["MLP"][i], lstm: hm["LSTM"][i],
   }));
 
   return (
@@ -41,8 +43,10 @@ export default function DashboardPage() {
             <Tooltip />
             <Legend />
             <Line name="B1 지금 값 유지" dataKey="b1" stroke="#9CA3AF" dot={false} />
-            <Line name="B2 어제 같은 시간" dataKey="b2" stroke="#D1D5DB" dot={false} />
-            <Line name="LSTM" dataKey="lstm" stroke="#2563EB" strokeWidth={2} dot={false} />
+            <Line name="LSTM" dataKey="lstm" stroke="#D1D5DB" dot={false} />
+            <Line name="MLP" dataKey="mlp" stroke="#93C5FD" dot={false} />
+            <Line name="B3 그래디언트 부스팅" dataKey="b3" stroke="#FCD34D" dot={false} />
+            <Line name="최종: MLP + B3 앙상블" dataKey="ens" stroke="#2563EB" strokeWidth={2} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

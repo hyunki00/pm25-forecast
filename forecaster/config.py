@@ -12,12 +12,17 @@ DISTRICT_ID = {name: i for i, name in enumerate(DISTRICTS)}
 INPUT_HOURS = 72
 HORIZON = 24
 
-# 모델 입력 특징 순서 (학습과 서비스가 반드시 같아야 함 → config.json에도 저장)
-FEATURES = [
+# 서쪽(인천 · 서해) 측정소: 서풍을 타고 들어오는 미세먼지를 먼저 본다 (E6).
+# 덕적도 · 석모리는 2023년부터만 값이 있어 제외 → 2018년부터 있는 두 곳의 평균을 쓴다.
+WEST_STATIONS = ["백령도", "연희"]
+
+# 모델 입력 특징 순서 (학습과 서비스가 반드시 같아야 함 → config.json에도 저장). 첫 번째는 반드시 pm25 (잔차 예측)
+FEATURES_BASE = [
     "pm25", "pm10",
     "temp", "humidity", "wind_speed", "wind_sin", "wind_cos", "rain",
     "hour_sin", "hour_cos", "dow_sin", "dow_cos", "month_sin", "month_cos",
 ]
+FEATURES = FEATURES_BASE + ["west_pm25"]   # 최종 모델 입력 (E6): 서울 14개 + 서쪽 평균
 TARGET = "pm25"
 
 # 결측 처리: 이 시간 이하의 빈칸만 앞뒤 값으로 채움

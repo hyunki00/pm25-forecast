@@ -84,11 +84,15 @@ def fetch_seoul_weather(now: datetime):
     return {"temp": v.get("T1H"), "humidity": v.get("REH"), "wind_speed": v.get("WSD"),
             "wind_dir": v.get("VEC"), "rain": v.get("RN1")}
 
-def fetch_station_day(station):
-    """측정소 하나의 최근 24시간 값 (빈 시간 채우기용). 측정소별 실시간 측정정보 API."""
+def fetch_station_day(station, term="DAILY"):
+    """측정소 하나의 최근 값. 측정소별 실시간 측정정보 API.
+
+    term: "DAILY" = 최근 24시간 (빈 시간 채우기 · 서쪽 측정소 매시간 수집),
+          "MONTH" = 최근 한 달 (서쪽 측정소를 처음 모을 때 72시간을 한 번에 채우기)
+    """
     data = _get(f"{AIRKOREA}/getMsrstnAcctoRltmMesureDnsty", {
         "serviceKey": AIRKOREA_KEY, "returnType": "json", "stationName": station,
-        "dataTerm": "DAILY", "numOfRows": 30, "pageNo": 1, "ver": "1.0",
+        "dataTerm": term, "numOfRows": 30 if term == "DAILY" else 800, "pageNo": 1, "ver": "1.0",
     })
     return [{
         "district": station,

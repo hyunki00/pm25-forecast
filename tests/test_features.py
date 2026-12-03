@@ -2,8 +2,8 @@
 import numpy as np
 import pandas as pd
 
-from forecaster.config import FEATURES, HORIZON, INPUT_HOURS
-from forecaster.features import build_features, fill_short_gaps, make_windows
+from forecaster.config import FEATURES, FEATURES_BASE, HORIZON, INPUT_HOURS
+from forecaster.features import add_west, build_features, fill_short_gaps, make_windows, tab_features
 from forecaster.grades import baseline_b1, baseline_b2, best_baseline_mae, to_grade
 
 
@@ -25,11 +25,11 @@ def test_short_gap_filled_long_gap_kept():
 
 def test_windows_skip_gaps():
     full = build_features(fake_obs())
-    X, y, d, _ = make_windows(full)
-    assert X.shape[1:] == (INPUT_HOURS, len(FEATURES)) and y.shape[1] == HORIZON
+    X, y, d, _ = make_windows(full, features=FEATURES_BASE)
+    assert X.shape[1:] == (INPUT_HOURS, len(FEATURES_BASE)) and y.shape[1] == HORIZON
     assert len(X) == 200 - INPUT_HOURS - HORIZON + 1
     gappy = build_features(fake_obs(drop=range(100, 106)))
-    assert len(make_windows(gappy)[0]) < len(X)    # 빈칸이 걸친 윈도우는 버림
+    assert len(make_windows(gappy, features=FEATURES_BASE)[0]) < len(X)    # 빈칸이 걸친 윈도우는 버림
 
 
 def test_wind_is_circular():
@@ -43,3 +43,19 @@ def test_grades_and_baselines():
     assert (baseline_b1(window[:, -1]) == 71).all()
     assert (baseline_b2(window) == np.arange(48, 72)).all()
     assert (best_baseline_mae(np.array([1, 5]), np.array([3, 2])) == [1, 2]).all()
+
+
+def test_add_west_mean_and_tab_features():
+    seoul = build_features(fake_obs())
+    t = seoul["observed_at"]
+    west = pd.concat([pd.DataFrame({"district": "백령도", "observed_at": t, "pm25": 10.0}),
+                      pd.DataFrame({"district": "연희", "observed_at": t, "pm25": 30.0}),
+                      pd.DataFrame({"district": "덕적도", "observed_at": t, "pm25": 99.0})])   # 목록에 없는 곳은 무시
+    west.loc[west["district"].eq("연희") & (t.reindex(west.index) == t.iloc[5]), "pm25"] = np.nan
+    out = add_west(seoul, west)
+    assert out["west_pm25"].iloc[0] == 20.0          # 두 곳 평균
+    assert out["west_pm25"].iloc[5] == 10.0          # 한 곳만 있으면 그 값
+    X, y, d, _ = make_windows(out)                    # 최종 입력 15개
+    assert X.shape[2] == len(FEATURES) == 15
+    T = tab_features(X, d)
+    assert T.shape == (len(X), 27)   # 요약 숫자 26개 + 구 and (T[:, -1] == d).all()

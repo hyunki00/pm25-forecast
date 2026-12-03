@@ -1,7 +1,7 @@
 # 배치(GitHub Actions)와 백엔드 공통. torch는 따로 CPU 버전으로 설치 (README 참고)
 pandas>=2.2
 numpy>=1.26
-scikit-learn>=1.5
+scikit-learn==1.9.1   # 모델(B3) 저장할 때와 같은 버전이어야 안전하게 읽힘 (artifacts/config.json의 sklearn_version)
 joblib>=1.4
 httpx>=0.27
 python-dotenv>=1.0

@@ -6,7 +6,7 @@
 import numpy as np
 import pandas as pd
 
-from .config import DISTRICT_ID, FEATURES, HORIZON, INPUT_HOURS, MAX_INTERP_HOURS, TARGET
+from .config import DISTRICT_ID, FEATURES, HORIZON, INPUT_HOURS, MAX_INTERP_HOURS, TARGET, WEST_STATIONS
 
 
 def add_time_features(df: pd.DataFrame, time_col: str = "observed_at") -> pd.DataFrame:
@@ -63,6 +63,44 @@ def build_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def add_west(df: pd.DataFrame, west: pd.DataFrame) -> pd.DataFrame:
+    """서쪽 측정소(백령도 · 연희) PM2.5 평균을 시각별 열 west_pm25로 붙인다 (E6).
+
+    west: district, observed_at, pm25 열이 있는 표 (확정자료 air_west.csv.gz 또는 DB의 실시간 값).
+    두 곳 중 한 곳만 값이 있으면 그 값을 쓰고, 3시간 이하 빈칸만 채운다 (서울과 같은 기준).
+    """
+    df = df.drop(columns="west_pm25", errors="ignore")
+    w = west[west["district"].isin(WEST_STATIONS)]
+    if w.empty or w["pm25"].isna().all():
+        return df.assign(west_pm25=np.nan)
+    w = (w.pivot_table(index="observed_at", columns="district", values="pm25")
+          .mean(axis=1).rename("west_pm25").reset_index())
+    w = fill_short_gaps(w, ["west_pm25"])
+    return df.merge(w, on="observed_at", how="left")
+
+
+def tab_features(X: np.ndarray, district_ids: np.ndarray, features=FEATURES) -> np.ndarray:
+    """72시간 창 (N, 72, 특징 수) → 표 한 줄씩 (N, 요약 숫자 수). B3(그래디언트 부스팅) 입력.
+
+    최근 값 · 이동평균 · 최근 변화 · 지금 날씨 · 시각 · 서쪽 값 · 구.
+    값은 scaler로 바뀐 상태 그대로 써도 된다 (나무 모델은 크기 단위와 상관없음).
+    """
+    P = list(features).index
+    pm = X[:, :, P("pm25")]
+    cols = [pm[:, -1], pm[:, -2], pm[:, -3], pm[:, -6], pm[:, -12], pm[:, -24],   # 최근 값
+            pm[:, -6:].mean(1), pm[:, -24:].mean(1), pm.mean(1),                   # 이동평균
+            pm[:, -1] - pm[:, -4],                                                  # 최근 3시간 변화
+            X[:, -6:, P("rain")].sum(1)]                                            # 최근 6시간 비
+    west = [f for f in features if f.startswith("west")]
+    for f in ["pm10", "temp", "humidity", "wind_speed", "wind_sin", "wind_cos", "rain",
+              "hour_sin", "hour_cos", "dow_sin", "dow_cos", "month_sin", "month_cos"] + west:
+        cols.append(X[:, -1, P(f)])                                                 # 지금 값
+    for f in west:
+        cols.append(X[:, -6:, P(f)].mean(1))                                        # 서쪽 최근 6시간 평균
+    cols.append(np.asarray(district_ids, dtype=np.float32))                         # 구 (마지막 열 = 범주)
+    return np.column_stack(cols).astype(np.float32)
+
+
 def make_windows(df: pd.DataFrame, scaler=None, features=FEATURES):
     """구별 슬라이딩 윈도우. 빈칸(NaN)이 하나라도 있는 윈도우는 버린다 (가짜 값 만들지 않기).
 
@@ -73,9 +111,8 @@ def make_windows(df: pd.DataFrame, scaler=None, features=FEATURES):
     X, Y, D, T = [], [], [], []
     for name, g in df.groupby("district"):
         g = g.sort_values("observed_at")
-        feats = g[features].to_numpy(dtype=np.float32)
-        if scaler is not None:
-            feats = scaler.transform(feats).astype(np.float32)
+        feats = g[features].astype(np.float32)
+        feats = (scaler.transform(feats) if scaler is not None else feats.to_numpy()).astype(np.float32)
         target = g[TARGET].to_numpy(dtype=np.float32)
         times = g["observed_at"].to_numpy()
         ok = ~np.isnan(feats).any(axis=1) & ~np.isnan(target)
@@ -94,5 +131,5 @@ def latest_window(df: pd.DataFrame, district: str, scaler, features=FEATURES):
     g = df[df["district"] == district].sort_values("observed_at").tail(INPUT_HOURS)
     if len(g) < INPUT_HOURS or g[features].isna().any().any():
         return None
-    x = scaler.transform(g[features].to_numpy(dtype=np.float32)).astype(np.float32)
+    x = scaler.transform(g[features].astype(np.float32)).astype(np.float32)   # 표 그대로 → 특징 이름 확인
     return x[None, ...]

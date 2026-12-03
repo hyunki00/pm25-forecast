@@ -11,9 +11,9 @@ import pandas as pd
 from sqlalchemy import func, select
 
 from forecaster import collect
-from forecaster.config import DISTRICT_ID, DISTRICTS, HORIZON, INPUT_HOURS
+from forecaster.config import DISTRICT_ID, DISTRICTS, HORIZON, INPUT_HOURS, WEST_STATIONS
 from forecaster.db import Forecast, Observation, OfficialForecast, Session, create_tables
-from forecaster.features import build_features, latest_window
+from forecaster.features import add_west, build_features, latest_window
 from forecaster.grades import to_grade
 from forecaster.model import load_artifacts, predict
 
@@ -25,7 +25,7 @@ def now_kst():
 
 
 def step_collect(s, dry_run):
-    """1. 측정값 + 날씨를 observations에 저장 (같은 구 · 시각이면 덮어쓰기)."""
+    """1. 측정값 + 날씨를 observations에 저장 (같은 구 · 시각이면 덮어쓰기). 서쪽 측정소도 같은 표에 저장."""
     now = now_kst()
     if dry_run:  # 서비스키 없이 흐름 확인용 가짜 값
         hour = now.replace(minute=0, second=0, microsecond=0)
@@ -33,7 +33,8 @@ def step_collect(s, dry_run):
                 "pm10": random.uniform(10, 60), "status": "정상"} for d in DISTRICTS]
         weather = {"temp": 3.0, "humidity": 55.0, "wind_speed": 2.1, "wind_dir": 270.0, "rain": 0.0}
     else:
-        prev = s.scalar(select(func.max(Observation.observed_at)))  # 지난번까지 저장된 마지막 시각
+        prev = s.scalar(select(func.max(Observation.observed_at))  # 지난번까지 저장된 마지막 시각 (서울 25개 구)
+                        .where(Observation.district.in_(DISTRICTS)))
         air = collect.fetch_seoul_air()
         latest = max(r["observed_at"] for r in air)
         if prev is None or latest - prev > timedelta(hours=1):
@@ -47,22 +48,52 @@ def step_collect(s, dry_run):
     for row in air:
         w = weather if dry_run else (weather.get(row["observed_at"]) or {})
         s.merge(Observation(**row, **w))
+    latest = max(r["observed_at"] for r in air)  # 가장 최근 측정 시각 (실행 지연과 무관하게 기준으로 씀)
+    step_collect_west(s, latest, dry_run)
     s.commit()
-    return max(r["observed_at"] for r in air)  # 가장 최근 측정 시각 (실행 지연과 무관하게 기준으로 씀)
+    return latest
+
+
+def step_collect_west(s, latest, dry_run):
+    """1-1. 서쪽 측정소(백령도 · 연희) PM2.5 → observations (날씨 없이). 모델 입력 west_pm25의 재료.
+
+    매번 최근 24시간을 받아 빈 시간도 함께 채운다 (측정소 2곳 × 1번 = 호출 2번).
+    최근 72시간이 아직 덜 모였으면(처음 배포 때) 한 달치를 받아 한 번에 채운다.
+    """
+    if dry_run:
+        for st in WEST_STATIONS:
+            for k in range(INPUT_HOURS + 6):
+                s.merge(Observation(district=st, observed_at=latest - timedelta(hours=k),
+                                    pm25=random.uniform(5, 40), status="정상"))
+        return
+    have = s.scalar(select(func.count()).select_from(Observation).where(
+        Observation.district.in_(WEST_STATIONS), Observation.observed_at > latest - timedelta(hours=INPUT_HOURS)))
+    term = "DAILY" if have >= INPUT_HOURS * len(WEST_STATIONS) * 0.8 else "MONTH"
+    for st in WEST_STATIONS:
+        try:
+            rows = collect.fetch_station_day(st, term)
+        except Exception as e:  # 서쪽 값이 하루 이틀 없어도 수집 전체는 멈추지 않게
+            print(f"[수집] 서쪽 {st} 실패: {e}")
+            continue
+        for row in rows:
+            s.merge(Observation(**row))
+        print(f"[수집] 서쪽 {st}: {len(rows)}시간 ({term})")
 
 
 def step_predict(s, latest):
-    """2. 구마다 최근 72시간 → LSTM → 24시간 예측을 forecasts에 저장."""
+    """2. 구마다 최근 72시간 → MLP + B3 앙상블 → 24시간 예측을 forecasts에 저장."""
     art = load_artifacts()
     if art is None:
-        print("[예측] 아직 학습된 모델(artifacts/best_model.pth)이 없어 건너뜀")
+        print("[예측] 아직 학습된 모델(artifacts/mlp.pth)이 없어 건너뜀")
         return 0
     model, scaler, config = art
     since = latest - timedelta(hours=INPUT_HOURS + 6)
     obs = pd.read_sql(select(Observation).where(Observation.observed_at > since), s.bind)
     if obs.empty:
         return 0
-    feats = build_features(obs)
+    seoul = obs[obs["district"].isin(DISTRICTS)]
+    west = obs[obs["district"].isin(WEST_STATIONS)]
+    feats = add_west(build_features(seoul), west)   # 서울 14개 특징 + 서쪽 평균 west_pm25
     n = 0
     for d in DISTRICTS:
         x = latest_window(feats, d, scaler)
