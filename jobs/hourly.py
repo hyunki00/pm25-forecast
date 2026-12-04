@@ -136,6 +136,8 @@ def future_weather(obs, latest, dry_run):
             rows.append({"observed_at": t, **now_w.to_dict(), "rain": 0.0})
     if missing:
         note = " 날씨예보 일부없음" if missing < HORIZON else " 날씨예보 없음"
+    print(f"[예측] 앞으로 24시간 날씨: 단기예보 {HORIZON - missing}/{HORIZON}시간"
+          + (" (나머지는 지금 날씨 유지로 대신)" if missing else ""))
     wx = add_wind_features(pd.DataFrame(rows))
     return future_weather_features(wx, [latest + timedelta(hours=1)]), note
 
