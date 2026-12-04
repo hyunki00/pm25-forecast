@@ -15,6 +15,8 @@ from forecaster.db import Forecast, Observation, OfficialForecast, Session, crea
 from forecaster.grades import to_grade
 from forecaster.model import ARTIFACTS
 
+from . import scoring
+
 app = FastAPI(title="에어캐스트 서울 API")
 app.add_middleware(CORSMiddleware, allow_origins=(os.getenv("CORS_ORIGINS") or "http://localhost:5173").split(","),
                    allow_methods=["GET"], allow_headers=["*"])
@@ -22,7 +24,7 @@ create_tables()
 
 
 def latest_time(s):
-    return s.scalar(select(func.max(Observation.observed_at)))
+    return s.scalar(select(func.max(Observation.observed_at)).where(Observation.district.in_(DISTRICTS)))   # 서쪽 측정소 제외
 
 
 @app.get("/api/health")
@@ -39,6 +41,9 @@ def districts():
     """25개 구: 지금 측정값 · 등급, 내일 최고 예측 등급."""
     with Session() as s:
         last = latest_time(s)
+        # 측정소 고장으로 서울 평균을 채워 만든 예보 (모델 버전 끝에 '추정')
+        versions = dict(s.execute(select(Forecast.district, Forecast.model_version)
+                                  .where(Forecast.issued_at == last).distinct()).all()) if last else {}
         out = []
         for d in DISTRICTS:
             o = s.get(Observation, (d, last)) if last else None
@@ -49,9 +54,38 @@ def districts():
             out.append({"district": d,
                         "pm25": o.pm25 if o else None,
                         "grade": to_grade(o.pm25) if o and o.pm25 is not None else None,
-                        "tomorrow_peak": peak,
-                        "tomorrow_grade": to_grade(peak) if peak is not None else None})
+                        "tomorrow_peak": round(peak, 1) if peak is not None else None,
+                        "tomorrow_grade": to_grade(peak) if peak is not None else None,
+                        "estimated": versions.get(d, "").endswith("추정")})
     return {"updated_at": last, "districts": out}
+
+
+@app.get("/api/forecast-all")
+def forecast_all():
+    """지도 재생용: 25개 구 × 앞으로 24시간 예측을 한 번에.
+
+    {"issued_at", "times": [24개 시각], "districts": {구: [{"pm25", "grade"} × 24]}, "estimated": [구, ...]}
+    구마다 가장 최근 예측을 쓰고, 기준 시각표에 없는 칸은 null.
+    """
+    with Session() as s:
+        issued = s.scalar(select(func.max(Forecast.issued_at)))
+        if issued is None:
+            return {"issued_at": None, "times": [], "districts": {}, "estimated": []}
+        times = [issued + timedelta(hours=h) for h in range(1, 25)]
+        # 구마다 가장 최근에 만든 예측 (어떤 구는 입력 부족으로 한 시간 전 예측일 수 있음)
+        latest_by = select(Forecast.district, func.max(Forecast.issued_at).label("t")).group_by(Forecast.district).subquery()
+        rows = s.execute(select(Forecast).join(latest_by, (Forecast.district == latest_by.c.district)
+                                               & (Forecast.issued_at == latest_by.c.t))
+                         .where(Forecast.target_at.in_(times))).scalars().all()
+    idx = {t: i for i, t in enumerate(times)}
+    out = {d: [None] * 24 for d in DISTRICTS}
+    estimated = set()
+    for f in rows:
+        if f.district in out:
+            out[f.district][idx[f.target_at]] = {"pm25": round(f.pm25_pred, 1), "grade": f.grade_pred}
+            if f.model_version.endswith("추정"):
+                estimated.add(f.district)
+    return {"issued_at": issued, "times": times, "districts": out, "estimated": sorted(estimated)}
 
 
 @app.get("/api/forecast/{district}")
@@ -70,21 +104,26 @@ def forecast(district: str):
         fc = s.scalars(select(Forecast).where(Forecast.district == district, Forecast.issued_at == issued)
                        .order_by(Forecast.target_at)).all() if issued else []
     return {"district": district, "updated_at": last, "issued_at": issued,
+            "estimated": bool(fc) and fc[0].model_version.endswith("추정"),
             "actual": [{"time": o.observed_at, "pm25": o.pm25} for o in actual],
             "forecast": [{"time": f.target_at, "pm25": round(f.pm25_pred, 1), "grade": f.grade_pred} for f in fc]}
 
 
 @app.get("/api/accuracy")
 def accuracy(date_: date | None = Query(None, alias="date")):
-    """어제 예보 채점: 해당 날짜를 대상으로 한 예측 vs 실제, 구별 MAE, 공식 예보 등급."""
+    """예보 성적표 (하루): 평균 오차 · 지금 값 유지 대비 개선율 · 등급 적중률,
+    서울 하루 평균 등급(실제 / 에어캐스트 / 공식 예보), 시간별 실제 vs 전날 예보, 구별 오차."""
     with Session() as s:
         day = date_ or ((latest_time(s) or datetime.now()) - timedelta(days=1)).date()
-        rows = s.execute(select(Forecast.district, func.avg(Forecast.abs_error), func.count())
-                         .where(func.date(Forecast.target_at) == day, Forecast.abs_error.is_not(None))
-                         .group_by(Forecast.district)).all()
-        official = s.get(OfficialForecast, day)
-    return {"date": day, "official_grade": official.grade if official else None,
-            "districts": [{"district": d, "mae": round(m, 2), "n": n} for d, m, n in rows]}
+        return scoring.day_report(s, day)
+
+
+@app.get("/api/accuracy/history")
+def accuracy_history(days: int = Query(14, ge=1, le=60)):
+    """최근 며칠의 날짜별 성적 (정확도 추이 그래프용). 오늘은 아직 덜 채점돼서 어제까지."""
+    with Session() as s:
+        until = ((latest_time(s) or datetime.now()) - timedelta(days=1)).date()
+        return {"until": until, "days": scoring.history(s, days, until)}
 
 
 @app.get("/api/metrics")

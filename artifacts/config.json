@@ -1,6 +1,6 @@
 {
-  "version": "mlp-b3-v1",
-  "model": "MLP + B3(그래디언트 부스팅) 앙상블",
+  "version": "mlp-b3-v2",
+  "model": "MLP + B3(그래디언트 부스팅) 앙상블 + 앞으로의 날씨",
   "features": [
     "pm25",
     "pm10",
@@ -21,6 +21,20 @@
   "west_stations": [
     "백령도",
     "연희"
+  ],
+  "future_features": [
+    "fws_0_6",
+    "fws_6_12",
+    "fws_12_24",
+    "frain_0_6",
+    "frain_6_12",
+    "frain_12_24",
+    "fsin_0_12",
+    "fcos_0_12",
+    "fsin_12_24",
+    "fcos_12_24",
+    "ftemp_24",
+    "fhum_12_24"
   ],
   "input_hours": 72,
   "horizon": 24,

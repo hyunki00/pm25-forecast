@@ -6,7 +6,8 @@
 import numpy as np
 import pandas as pd
 
-from .config import DISTRICT_ID, FEATURES, HORIZON, INPUT_HOURS, MAX_INTERP_HOURS, TARGET, WEST_STATIONS
+from .config import (DISTRICT_ID, FEATURES, FUTURE_FEATURES, HORIZON, INPUT_HOURS, MAX_INTERP_HOURS, TARGET,
+                     WEST_STATIONS)
 
 
 def add_time_features(df: pd.DataFrame, time_col: str = "observed_at") -> pd.DataFrame:
@@ -99,6 +100,49 @@ def tab_features(X: np.ndarray, district_ids: np.ndarray, features=FEATURES) -> 
         cols.append(X[:, -6:, P(f)].mean(1))                                        # 서쪽 최근 6시간 평균
     cols.append(np.asarray(district_ids, dtype=np.float32))                         # 구 (마지막 열 = 범주)
     return np.column_stack(cols).astype(np.float32)
+
+
+def _window_mean(v: np.ndarray, start: np.ndarray, a: int, b: int, how="mean") -> np.ndarray:
+    """v[start+a : start+b]의 평균(또는 합). 범위를 벗어나거나 빈칸이 있으면 NaN. 누적합으로 한 번에 계산."""
+    ok = ~np.isnan(v)
+    cs = np.concatenate([[0.0], np.cumsum(np.where(ok, v, 0.0))])
+    cn = np.concatenate([[0], np.cumsum(ok)])
+    lo, hi = start + a, start + b
+    valid = (lo >= 0) & (hi <= len(v))
+    lo_c, hi_c = np.clip(lo, 0, len(v)), np.clip(hi, 0, len(v))
+    total, count = cs[hi_c] - cs[lo_c], cn[hi_c] - cn[lo_c]
+    out = total / (b - a) if how == "mean" else total
+    return np.where(valid & (count == b - a), out, np.nan)
+
+
+def future_weather_features(weather: pd.DataFrame, starts) -> np.ndarray:
+    """앞으로 24시간 날씨 요약 (E10). 반환 (N, 12), 순서는 config.FUTURE_FEATURES.
+
+    weather: 시각마다 한 줄 (observed_at, temp, humidity, wind_speed, wind_sin, wind_cos, rain). 서울 한 곳.
+             학습 땐 실제로 일어난 날씨(ASOS), 서비스 땐 기상청 단기예보를 넣는다.
+    starts: 각 예측의 첫 시각 (= 지금 + 1시간). make_windows가 돌려주는 target_times
+    """
+    w = weather.drop_duplicates("observed_at").set_index("observed_at").sort_index()
+    w = w.reindex(pd.date_range(w.index.min(), w.index.max(), freq="h"))
+    w["rain"] = w["rain"].fillna(0.0)                       # 강수 빈칸 = 비 안 옴
+    pos = w.index.get_indexer(pd.to_datetime(starts))       # 각 예측 첫 시각의 위치 (없으면 -1)
+    pos = np.where(pos < 0, -10_000, pos)                   # 없는 시각은 범위 밖으로 → NaN
+    col = {c: w[c].to_numpy(dtype=float) for c in ["temp", "humidity", "wind_speed", "wind_sin", "wind_cos", "rain"]}
+    f = {
+        "fws_0_6": _window_mean(col["wind_speed"], pos, 0, 6),
+        "fws_6_12": _window_mean(col["wind_speed"], pos, 6, 12),
+        "fws_12_24": _window_mean(col["wind_speed"], pos, 12, 24),
+        "frain_0_6": _window_mean(col["rain"], pos, 0, 6, "sum"),
+        "frain_6_12": _window_mean(col["rain"], pos, 6, 12, "sum"),
+        "frain_12_24": _window_mean(col["rain"], pos, 12, 24, "sum"),
+        "fsin_0_12": _window_mean(col["wind_sin"], pos, 0, 12),
+        "fcos_0_12": _window_mean(col["wind_cos"], pos, 0, 12),
+        "fsin_12_24": _window_mean(col["wind_sin"], pos, 12, 24),
+        "fcos_12_24": _window_mean(col["wind_cos"], pos, 12, 24),
+        "ftemp_24": _window_mean(col["temp"], pos, 23, 24) - _window_mean(col["temp"], pos, -1, 0),
+        "fhum_12_24": _window_mean(col["humidity"], pos, 12, 24),
+    }
+    return np.column_stack([f[k] for k in FUTURE_FEATURES]).astype(np.float32)
 
 
 def make_windows(df: pd.DataFrame, scaler=None, features=FEATURES):

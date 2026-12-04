@@ -16,6 +16,7 @@ KMA_KEY = os.getenv("KMA_SERVICE_KEY", "")
 
 AIRKOREA = "https://apis.data.go.kr/B552584/ArpltnInforInqireSvc"
 KMA_NCST = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst"
+KMA_VILAGE = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst"   # 단기예보 (E10)
 KMA_ASOS = "https://apis.data.go.kr/1360000/AsosHourlyInfoService/getWthrDataList"
 
 
@@ -118,6 +119,44 @@ def fetch_weather_at(hour: datetime):
     v = {it["category"]: _num(it["obsrValue"]) for it in items}
     return {"temp": v.get("T1H"), "humidity": v.get("REH"), "wind_speed": v.get("WSD"),
             "wind_dir": v.get("VEC"), "rain": v.get("RN1")}
+
+
+def _pcp(v):
+    """단기예보 강수량 글자 → mm. '강수없음' 0, '1mm 미만' 0.5, '30.0~50.0mm' 40, '50.0mm 이상' 50."""
+    v = str(v or "").replace("mm", "").strip()
+    if not v or v == "강수없음":
+        return 0.0
+    if "미만" in v:
+        return 0.5
+    if "~" in v:
+        a, b = v.split("~")
+        return (float(a) + float(b)) / 2
+    return float(v.replace("이상", "").strip())
+
+
+def fetch_vilage_fcst(now: datetime):
+    """기상청 단기예보 {정시: 날씨} (앞으로 2~3일, 1시간 간격). E10 입력 '앞으로 24시간 날씨'의 재료.
+
+    발표 시각은 하루 8번 (02 · 05 · 08 · 11 · 14 · 17 · 20 · 23시), 발표 후 10분쯤부터 조회 가능 → 15분 여유.
+    """
+    t = now - timedelta(minutes=15)
+    base_hour = max((h for h in (2, 5, 8, 11, 14, 17, 20, 23) if h <= t.hour), default=None)
+    base = (t.replace(hour=base_hour) if base_hour is not None
+            else (t - timedelta(days=1)).replace(hour=23)).replace(minute=0, second=0, microsecond=0)
+    data = _get(KMA_VILAGE, {
+        "serviceKey": KMA_KEY, "dataType": "JSON", "numOfRows": 1000, "pageNo": 1,
+        "base_date": base.strftime("%Y%m%d"), "base_time": base.strftime("%H00"),
+        "nx": KMA_GRID[0], "ny": KMA_GRID[1],
+    })
+    names = {"TMP": "temp", "REH": "humidity", "WSD": "wind_speed", "VEC": "wind_dir", "PCP": "rain"}
+    out = {}
+    for it in data["response"]["body"]["items"]["item"]:
+        key = names.get(it["category"])
+        if key is None:
+            continue
+        t = datetime.strptime(it["fcstDate"] + it["fcstTime"], "%Y%m%d%H%M")
+        out.setdefault(t, {})[key] = _pcp(it["fcstValue"]) if key == "rain" else _num(it["fcstValue"])
+    return out
 
 
 def fetch_asos_range(start: datetime, end: datetime):

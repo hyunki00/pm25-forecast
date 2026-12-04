@@ -2,7 +2,7 @@ import { NavLink, Outlet } from "react-router-dom";
 
 const MENU = [
   { to: "/", label: "서울 지도" },
-  { to: "/accuracy", label: "어제 예보 채점" },
+  { to: "/accuracy", label: "예보 성적표" },
   { to: "/dashboard", label: "모델 성능" },
   { to: "/about", label: "알아두기" },
 ];

@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select
 from forecaster import collect
 from forecaster.config import DISTRICT_ID, DISTRICTS, HORIZON, INPUT_HOURS, WEST_STATIONS
 from forecaster.db import Forecast, Observation, OfficialForecast, Session, create_tables
-from forecaster.features import add_west, build_features, latest_window
+from forecaster.features import add_west, add_wind_features, build_features, future_weather_features, latest_window
 from forecaster.grades import to_grade
 from forecaster.model import load_artifacts, predict
 
@@ -111,8 +111,37 @@ def step_collect_west(s, latest, dry_run):
         print(f"[수집] 서쪽 {st}: {len(rows)}시간 ({term})")
 
 
-def step_predict(s, latest):
-    """2. 구마다 최근 72시간 → MLP + B3 앙상블 → 24시간 예측을 forecasts에 저장."""
+def future_weather(obs, latest, dry_run):
+    """E10 입력: 앞으로 24시간 날씨 요약 (1, 12) + 예보를 못 받았을 때 붙일 표시.
+
+    기상청 단기예보로 latest+1 ~ +24시간을 채우고, 예보가 없는 시간은 지금 날씨를 그대로 이어 씀 (비는 0).
+    """
+    wcols = ["temp", "humidity", "wind_speed", "wind_dir", "rain"]
+    now_w = obs[obs["district"].isin(DISTRICTS) & (obs["observed_at"] == latest)][wcols].mean()
+    fc, note = {}, ""
+    if not dry_run:
+        try:
+            fc = collect.fetch_vilage_fcst(now_kst())
+        except Exception as e:  # 예보가 안 와도 예측은 계속 (지금 날씨 유지로 대신)
+            print(f"[예측] 단기예보 실패 → 지금 날씨 유지로 대신: {e}")
+    rows = [{"observed_at": latest, **now_w.to_dict()}]
+    missing = 0
+    for h in range(1, HORIZON + 1):
+        t = latest + timedelta(hours=h)
+        f = fc.get(t)
+        if f and all(f.get(c) is not None for c in wcols):
+            rows.append({"observed_at": t, **{c: f[c] for c in wcols}})
+        else:
+            missing += 1
+            rows.append({"observed_at": t, **now_w.to_dict(), "rain": 0.0})
+    if missing:
+        note = " 날씨예보 일부없음" if missing < HORIZON else " 날씨예보 없음"
+    wx = add_wind_features(pd.DataFrame(rows))
+    return future_weather_features(wx, [latest + timedelta(hours=1)]), note
+
+
+def step_predict(s, latest, dry_run=False):
+    """2. 구마다 최근 72시간 (+ 앞으로 24시간 날씨 예보) → MLP + B3 앙상블 → 24시간 예측을 forecasts에 저장."""
     art = load_artifacts()
     if art is None:
         print("[예측] 아직 학습된 모델(artifacts/mlp.pth)이 없어 건너뜀")
@@ -125,18 +154,19 @@ def step_predict(s, latest):
     seoul = obs[obs["district"].isin(DISTRICTS)]
     west = obs[obs["district"].isin(WEST_STATIONS)]
     feats = add_west(build_features(seoul), west)   # 서울 14개 특징 + 서쪽 평균 west_pm25
+    future, note = (future_weather(obs, latest, dry_run) if model.uses_future else (None, ""))
     s.execute(delete(Forecast).where(Forecast.issued_at == latest))   # 같은 시각에 다시 돌면 새 예측으로 교체 (한 번에)
     n = 0
     for d in DISTRICTS:
-        x, version = latest_window(feats, d, scaler), config["version"]
+        x, version = latest_window(feats, d, scaler), config["version"] + note
         if x is None:
             # 측정소 고장(예: 양천구 통신장애)으로 길게 비었으면, 그 시각 서울 다른 구들의 평균으로 채워 예측하고 '추정'으로 표시
-            x, version = latest_window(fill_from_seoul_mean(feats, d), d, scaler), f"{config['version']} 추정"
+            x, version = latest_window(fill_from_seoul_mean(feats, d), d, scaler), f"{config['version']}{note} 추정"
             if x is None:
                 print(f"[예측] {d}: 최근 72시간 입력이 부족해 건너뜀")
                 continue
             print(f"[예측] {d}: 측정값 빈칸을 서울 평균으로 채워 예측 (추정)")
-        for h, v in enumerate(predict(model, x, DISTRICT_ID[d]), start=1):
+        for h, v in enumerate(predict(model, x, DISTRICT_ID[d], future), start=1):
             s.add(Forecast(district=d, issued_at=latest, target_at=latest + timedelta(hours=h),
                            pm25_pred=float(v), grade_pred=to_grade(v), model_version=version))
         n += 1
@@ -195,7 +225,7 @@ def main():
     with Session() as s:
         latest = step_collect(s, args.dry_run)
         print(f"[수집] 최근 측정 시각 {latest:%Y-%m-%d %H:%M}")
-        print(f"[예측] {step_predict(s, latest)}개 구 예측 저장")
+        print(f"[예측] {step_predict(s, latest, args.dry_run)}개 구 예측 저장")
         print(f"[채점] {step_score(s, latest)}개 예측에 실제값 채움")
         step_official(s, args.dry_run)
 

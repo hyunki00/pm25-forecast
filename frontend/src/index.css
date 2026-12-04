@@ -18,3 +18,17 @@
 body {
   @apply bg-page text-ink;
 }
+
+/* 지도에서 마우스가 올라간 구를 살짝 키우기 (SeoulMap.jsx) */
+@keyframes map-pop {
+  from { transform: scale(1); }
+  to { transform: scale(1.12); }
+}
+.map-pop {
+  transform-box: view-box;
+  transform: scale(1.12);
+  animation: map-pop 160ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-pop { animation: none; }
+}
