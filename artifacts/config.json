@@ -1,5 +1,5 @@
 {
-  "version": "mlp-b3-v2",
+  "version": "mlp-b3-v3",
   "model": "MLP + B3(그래디언트 부스팅) 앙상블 + 앞으로의 날씨",
   "features": [
     "pm25",
