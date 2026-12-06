@@ -18,7 +18,9 @@ from forecaster.model import ARTIFACTS
 from . import scoring
 
 app = FastAPI(title="에어캐스트 서울 API")
-app.add_middleware(CORSMiddleware, allow_origins=(os.getenv("CORS_ORIGINS") or "http://localhost:5173").split(","),
+# 화면(프론트) 주소 목록. 쉼표로 여러 개, 띄어쓰기 · 끝의 / 가 섞여 있어도 되게 정리
+ORIGINS = [o.strip().rstrip("/") for o in (os.getenv("CORS_ORIGINS") or "http://localhost:5173").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=ORIGINS,
                    allow_methods=["GET"], allow_headers=["*"])
 create_tables()
 
