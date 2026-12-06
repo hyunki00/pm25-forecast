@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from "react-router-dom";
+import Logo from "./Logo.jsx";
 
 const MENU = [
   { to: "/", label: "서울 지도" },
@@ -11,8 +12,8 @@ export default function Layout() {
   return (
     <div className="min-h-screen">
       <header className="border-b border-line bg-surface">
-        <nav className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-4">
-          <NavLink to="/" className="text-lg font-black">에어캐스트 서울</NavLink>
+        <nav className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-8 gap-y-3 px-4 py-3">
+          <NavLink to="/" aria-label="에어캐스트 서울 홈"><Logo /></NavLink>
           <div className="flex gap-4 text-sm">
             {MENU.map((m) => (
               <NavLink key={m.to} to={m.to} end

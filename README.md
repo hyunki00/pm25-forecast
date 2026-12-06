@@ -1,4 +1,6 @@
-# 에어캐스트 서울 (AirCast Seoul) 🌫️
+<img src="frontend/public/favicon.svg" width="72" alt="에어캐스트 서울 로고">
+
+# 에어캐스트 서울 (AirCast Seoul)
 
 서울 25개 구의 앞으로 24시간 초미세먼지(PM2.5)를 매시간 예측하고, 웹에서 서울 지도 · 구별 예보 · 예보 성적표 · 모델 성능을 보여 주는 개인 프로젝트입니다.
 
