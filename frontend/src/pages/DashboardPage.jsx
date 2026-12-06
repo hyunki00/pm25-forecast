@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import api from "../api";
+import Loading from "../components/Loading.jsx";
 
 const pct = (v, d = 1) => (v == null ? "–" : `${(v * 100).toFixed(d)}%`);
 const FINAL = "최종: 앙상블 + 날씨";     // metrics.json의 최종 모델 이름 (노트북 02)
@@ -86,7 +87,7 @@ export default function DashboardPage() {
     api.get("/api/metrics").then((res) => setM(res.data));
   }, []);
 
-  if (!m) return <p className="text-muted">불러오는 중…</p>;
+  if (!m) return <Loading />;
   if (!m.ready) return <p className="text-muted">아직 학습 결과(metrics.json)가 없어요.</p>;
 
   const hm = m.horizon_mae;

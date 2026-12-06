@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import api from "../api";
+import Loading from "../components/Loading.jsx";
 import { makeAdvice, whenLabel } from "../advice.js";
 import { MAP_FILL } from "../components/SeoulMap.jsx";
 import { GRADE_COLOR, GradeBadge } from "../grade.jsx";
@@ -62,7 +63,7 @@ export default function DistrictPage() {
   }, [name]);
 
   if (error) return <p className="text-verybad">{error}</p>;
-  if (!data) return <p className="text-muted">불러오는 중…</p>;
+  if (!data) return <Loading />;
 
   const now = data.actual.filter((a) => a.pm25 != null).at(-1);
   const advice = makeAdvice(data.forecast);

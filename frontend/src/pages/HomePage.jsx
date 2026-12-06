@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../api";
 import { whenLabel } from "../advice.js";
+import Loading from "../components/Loading.jsx";
 import SeoulMap, { MAP_FILL } from "../components/SeoulMap.jsx";
 import { GradeBadge } from "../grade.jsx";
 
@@ -79,7 +80,7 @@ export default function HomePage() {
   }, [data, all, mode, step]);
 
   if (error) return <p className="text-verybad">{error}</p>;
-  if (!data) return <p className="text-muted">불러오는 중…</p>;
+  if (!data) return <Loading />;
 
   const ranked = Object.entries(cells).filter(([, c]) => c.value != null).sort((a, b) => b[1].value - a[1].value);
   const avg = ranked.length ? ranked.reduce((s, [, c]) => s + c.value, 0) / ranked.length : null;

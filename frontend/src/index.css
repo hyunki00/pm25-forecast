@@ -32,3 +32,21 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .map-pop { animation: none; }
 }
+
+/* 로딩: 흐르는 막대 + 로고 바람이 그려졌다 사라지는 움직임 (components/Loading.jsx) */
+@keyframes loading-bar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.loading-bar { animation: loading-bar 1.2s ease-in-out infinite; }
+@keyframes wind-draw {
+  0% { stroke-dashoffset: 100; }
+  50% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -100; }
+}
+.loading-wind path { stroke-dasharray: 100; animation: wind-draw 1.8s ease-in-out infinite; }
+.loading-wind path + path { animation-delay: 0.25s; }
+@media (prefers-reduced-motion: reduce) {
+  .loading-bar, .loading-wind path { animation: none; }
+  .loading-wind path { stroke-dasharray: none; }
+}

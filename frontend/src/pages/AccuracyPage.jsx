@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import api from "../api";
+import Loading from "../components/Loading.jsx";
 import { GradeBadge } from "../grade.jsx";
 
 const pct = (v) => (v == null ? "–" : `${Math.round(v * 100)}%`);
@@ -34,7 +35,7 @@ export default function AccuracyPage() {
     api.get("/api/accuracy", { params: { date: day } }).then((res) => setRep(res.data));
   }, [day]);
 
-  if (!hist) return <p className="text-muted">불러오는 중…</p>;
+  if (!hist) return <Loading />;
   if (!hist.days.length) {
     return (
       <section>
@@ -77,7 +78,7 @@ export default function AccuracyPage() {
         </div>
       )}
 
-      {!rep ? <p className="mt-6 text-muted">불러오는 중…</p> : (
+      {!rep ? <Loading compact /> : (
         <>
           {/* 그날 요약 */}
           <p className="mt-6 text-sm font-bold">{day} 하루</p>

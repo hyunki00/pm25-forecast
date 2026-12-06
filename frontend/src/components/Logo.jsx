@@ -3,8 +3,8 @@
 export function LogoMark({ size = 32, className = "" }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
-      <path d="M8 25h27a8 8 0 1 0-8-8" fill="none" stroke="#2563EB" strokeWidth="5.5" strokeLinecap="round" />
-      <path d="M8 37h35a8 8 0 1 1-8 8" fill="none" stroke="#60A5FA" strokeWidth="5.5" strokeLinecap="round" />
+      <path d="M8 25h27a8 8 0 1 0-8-8" fill="none" stroke="#2563EB" strokeWidth="5.5" strokeLinecap="round" pathLength="100" />
+      <path d="M8 37h35a8 8 0 1 1-8 8" fill="none" stroke="#60A5FA" strokeWidth="5.5" strokeLinecap="round" pathLength="100" />
       <circle cx="50" cy="15" r="4" fill="#22A06B" />
       <circle cx="57" cy="25" r="3.2" fill="#F59E0B" />
       <circle cx="17" cy="52" r="3" fill="#DC2626" />
