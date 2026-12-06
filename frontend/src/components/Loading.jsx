@@ -30,7 +30,7 @@ export default function Loading({ compact = false }) {
       <div className="mt-6 w-full"><Bar /></div>
       <p className="mt-4 font-bold">불러오는 중…</p>
       {slow && (
-        <p className="mt-1 text-sm text-muted">잠들어 있던 무료 서버를 깨우고 있어요. 처음 접속하면 최대 1분쯤 걸려요.</p>
+        <p className="mt-1 text-sm text-muted">잠들어 있던 서버를 깨우고 있어요. 처음 접속하면 최대 1분쯤 걸려요.</p>
       )}
     </div>
   );
