@@ -48,6 +48,12 @@ export default function AccuracyPage() {
   const dg = rep?.daily_grade;
   const officialHits = hist.days.filter((d) => d.official_grade && d.actual_grade);
 
+  // 운영 누적: 날짜별 평균 오차를 채점 개수(n)로 가중 평균
+  const scored = hist.days.filter((d) => d.n && d.mae != null && d.b1_mae != null);
+  const totalN = scored.reduce((a, d) => a + d.n, 0);
+  const wavg = (k) => scored.reduce((a, d) => a + d[k] * d.n, 0) / totalN;
+  const total = totalN ? { mae: wavg("mae"), b1: wavg("b1_mae"), hit: wavg("grade_hit"), days: scored.length } : null;
+
   return (
     <section>
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -61,10 +67,21 @@ export default function AccuracyPage() {
         </select>
       </div>
 
+      {/* 운영 누적 (최근 14일) */}
+      {total && (
+        <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl bg-ink p-4 text-white">
+          <p className="text-sm text-white/70">최근 {total.days}일 누적 · {totalN.toLocaleString()}개 예측</p>
+          <p className="text-sm">평균 오차 <b className="text-lg">{total.mae.toFixed(2)}</b> <span className="text-white/60">(지금 값 유지 {total.b1.toFixed(2)})</span></p>
+          <p className="text-sm">지금 값 유지 대비 <b className="text-lg">{pct(1 - total.mae / total.b1)}</b> 개선</p>
+          <p className="text-sm">등급 적중률 <b className="text-lg">{pct(total.hit)}</b></p>
+        </div>
+      )}
+
       {!rep ? <p className="mt-6 text-muted">불러오는 중…</p> : (
         <>
           {/* 그날 요약 */}
-          <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <p className="mt-6 text-sm font-bold">{day} 하루</p>
+          <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
             <Stat label="평균 오차" value={s ? `${s.mae} ㎍/㎥` : "–"} sub={s?.b1_mae && `지금 값 유지는 ${s.b1_mae}`} />
             <Stat label="지금 값 유지 대비 개선" value={pct(s?.improvement)} sub="오차가 줄어든 비율" />
             <Stat label="등급 적중률" value={pct(s?.grade_hit)} sub="좋음 · 보통 · 나쁨 · 매우나쁨" />

@@ -96,6 +96,11 @@ export default function HomePage() {
           <p className="mt-1 text-sm text-muted">
             마지막 측정 {data.updated_at ? new Date(data.updated_at).toLocaleString("ko-KR") : "없음"} · 매시간 갱신
           </p>
+          {mode === "tomorrow" && (
+            <p className="mt-1 text-xs text-muted">
+              하루 중 <b className="text-ink">가장 높은 시간</b>의 예측이에요. 에어코리아 공식 예보는 <b className="text-ink">하루 평균</b>이라 등급이 다를 수 있어요.
+            </p>
+          )}
         </div>
         <div className="flex rounded-full border border-line bg-surface p-1 text-sm" role="tablist">
           {MODES.map(([m, label]) => (
